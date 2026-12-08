@@ -4,6 +4,7 @@ import {
   deleteChat,
   fetchChat,
   fetchChats,
+  fetchServers,
   fetchTools,
   stopChat,
   streamAgentTurn,
@@ -25,10 +26,12 @@ import type {
   GenerationSettings,
   MessagePart,
   ToolGroup,
+  VllmServer,
 } from './types'
 import './styles.css'
 
 const initialSettings: GenerationSettings = {
+  server: '',
   apiKey: '',
   model: '',
   systemPrompt: 'You are a helpful assistant.',
@@ -46,6 +49,7 @@ const initialSettings: GenerationSettings = {
 }
 
 const TOOLS_KEY = 'vllm-chat.tools'
+const SERVER_KEY = 'vllm-chat.server'
 const DEFAULT_TOOLS = ['web_search', 'web_fetch', 'artifacts']
 // Stop asks the server to end the turn so its answer is stored; this is the fallback.
 const STOP_GRACE_MS = 5000
@@ -106,6 +110,7 @@ function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
   const [settings, setSettings] = useState<GenerationSettings>(initialSettings)
+  const [servers, setServers] = useState<VllmServer[]>([])
   const [models, setModels] = useState<string[]>([])
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'error'>('idle')
   const [isGenerating, setIsGenerating] = useState(false)
@@ -128,10 +133,11 @@ function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const loadModels = useCallback(
-    async (apiKey: string, signal?: AbortSignal, showLoading = true) => {
+    async (apiKey: string, server: string, signal?: AbortSignal, showLoading = true) => {
+      if (!server) return
       if (showLoading) setModelStatus('loading')
       try {
-        const availableModels = await fetchModels(apiKey, signal)
+        const availableModels = await fetchModels(apiKey, server, signal)
         setModels(availableModels)
         setSettings((current) => ({
           ...current,
@@ -140,6 +146,7 @@ function App() {
         setModelStatus('idle')
       } catch (caught) {
         if (caught instanceof DOMException && caught.name === 'AbortError') return
+        setModels([])
         setModelStatus('error')
       }
     },
@@ -159,13 +166,29 @@ function App() {
     const timeout = window.setTimeout(() => {
       // Loading models is an intentional external-system synchronization.
       // oxlint-disable-next-line react/set-state-in-effect
-      void loadModels(settings.apiKey, controller.signal, false)
+      void loadModels(settings.apiKey, settings.server, controller.signal, false)
     }, 350)
     return () => {
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [loadModels, settings.apiKey])
+  }, [loadModels, settings.apiKey, settings.server])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchServers(controller.signal).then(
+      (list) => {
+        setServers(list)
+        const saved = localStorage.getItem(SERVER_KEY)
+        const server = list.find((item) => item.id === saved) ?? list[0]
+        setSettings((current) => ({ ...current, server: server?.id ?? '' }))
+      },
+      () => {
+        // fetchTools reports an unreachable agent server.
+      },
+    )
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -235,6 +258,8 @@ function App() {
       setError('')
       if (loaded.chat.settings.tools) setSelectedTools(loaded.chat.settings.tools)
       setShowBrowser(Boolean(loaded.chat.settings.showBrowser))
+      const chatServer = loaded.chat.settings.server
+      if (chatServer && servers.some((item) => item.id === chatServer)) switchServer(chatServer)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not load that chat.')
     }
@@ -248,6 +273,15 @@ function App() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not delete that chat.')
     }
+  }
+
+  // Each server has its own models, so the model is picked again after a switch.
+  const switchServer = (id: string) => {
+    if (id === settings.server) return
+    localStorage.setItem(SERVER_KEY, id)
+    setModels([])
+    setModelStatus('loading')
+    setSettings((current) => ({ ...current, server: id, model: '' }))
   }
 
   const toggleTool = (groupId: string) => {
@@ -423,6 +457,21 @@ function App() {
               </div>
             </div>
             <div className="topbar-actions">
+              {servers.length > 1 ? (
+                <select
+                  className="server-select"
+                  aria-label="Server"
+                  value={settings.server}
+                  onChange={(event) => switchServer(event.target.value)}
+                  disabled={isGenerating}
+                >
+                  {servers.map((server) => (
+                    <option value={server.id} key={server.id}>
+                      {server.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <span className={`connection-status ${modelStatus === 'error' ? 'is-error' : ''}`}>
                 <i aria-hidden="true" />
                 {modelStatus === 'loading'
@@ -656,7 +705,7 @@ function App() {
           isOpen={settingsOpen}
           disabled={isGenerating}
           onChange={setSettings}
-          onRefreshModels={() => void loadModels(settings.apiKey)}
+          onRefreshModels={() => void loadModels(settings.apiKey, settings.server)}
           onClose={() => setSettingsOpen(false)}
         />
       </main>

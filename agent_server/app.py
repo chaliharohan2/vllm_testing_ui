@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import httpx  # noqa: E402
 from aiohttp import web  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
@@ -25,7 +26,7 @@ load_dotenv(REPO_ROOT / ".env")
 
 from agent_server.agent import RunEnv, run_turn  # noqa: E402
 from agent_server.db import Database  # noqa: E402
-from agent_server.llm import LLMConfig, vllm_base_url  # noqa: E402
+from agent_server.llm import LLMConfig, vllm_server, vllm_servers  # noqa: E402
 from agent_server.tools import GROUP_IDS, GROUPS, browser  # noqa: E402
 from agent_server.tools.base import PermissionBroker  # noqa: E402
 
@@ -54,6 +55,8 @@ def short_title(text: str) -> str:
 
 
 def llm_config(settings: dict[str, Any]) -> LLMConfig:
+    """Raises KeyError when settings["server"] is not one of the configured servers."""
+    server = vllm_server(str(settings.get("server") or ""))
     params: dict[str, Any] = {}
     for key, name in SAMPLING_KEYS.items():
         if isinstance(settings.get(key), (int, float)) and not isinstance(settings.get(key), bool):
@@ -65,7 +68,7 @@ def llm_config(settings: dict[str, Any]) -> LLMConfig:
     if stop:
         params["stop"] = stop
     return LLMConfig(model=str(settings.get("model") or "").strip(), api_key=str(settings.get("apiKey") or ""),
-                     enable_thinking=bool(settings.get("enableThinking")), params=params)
+                     base_url=server.base_url, enable_thinking=bool(settings.get("enableThinking")), params=params)
 
 
 def user_llm_message(content: str, attachments: list[dict[str, Any]]) -> dict[str, Any]:
@@ -106,8 +109,43 @@ def resolve_workdir(raw: Any) -> Path:
 # --------------------------------------------------------------------------- handlers
 
 async def handle_health(request: web.Request) -> web.Response:
-    return web.json_response({"ok": True, "chromium": browser.CHROMIUM_PATH, "vllm": vllm_base_url(),
+    return web.json_response({"ok": True, "chromium": browser.CHROMIUM_PATH,
+                              "vllm": [s.base_url for s in vllm_servers()],
                               "workdir": str(DEFAULT_WORKDIR), "busy": list(request.app[RUNS])})
+
+
+def public_server(server) -> dict[str, str]:
+    return {"id": server.id, "label": server.label}
+
+
+async def handle_servers(_request: web.Request) -> web.Response:
+    return web.json_response({"servers": [public_server(s) for s in vllm_servers()]})
+
+
+async def handle_models(request: web.Request) -> web.Response:
+    """Lists /v1/models of one configured server, so the browser never needs its address."""
+    try:
+        server = vllm_server(request.match_info["server_id"])
+    except KeyError:
+        return web.json_response({"error": "Unknown server."}, status=404)
+    headers = LLMConfig(model="", api_key=request.headers.get("X-Api-Key", "")).headers()
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10)) as client:
+            r = await client.get(f"{server.base_url}/models", headers=headers)
+    except httpx.HTTPError as exc:
+        return web.json_response({"error": f"Could not reach {server.label} ({exc.__class__.__name__})."},
+                                 status=502)
+    if r.status_code >= 400:
+        try:
+            message = r.json().get("error", {}).get("message")
+        except (ValueError, AttributeError):
+            message = None
+        return web.json_response({"error": message or f"{server.label} answered HTTP {r.status_code}."},
+                                 status=r.status_code)
+    try:
+        return web.json_response(r.json())
+    except ValueError:
+        return web.json_response({"error": f"{server.label} did not return JSON."}, status=502)
 
 
 async def handle_tools(_request: web.Request) -> web.Response:
@@ -181,7 +219,10 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
     content = str(message.get("content") or "")
     attachments = [a for a in message.get("attachments") or [] if isinstance(a, dict)]
     groups = [g for g in body.get("tools") or [] if g in GROUP_IDS]
-    llm = llm_config(settings)
+    try:
+        llm = llm_config(settings)
+    except KeyError:
+        return web.json_response({"error": "Unknown server. Pick one from the list."}, status=400)
     if not content.strip() and not attachments:
         return web.json_response({"error": "The message is empty."}, status=400)
     if not llm.model:
@@ -195,8 +236,8 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
     except (TypeError, ValueError):
         max_steps = 30
 
-    chat_settings = {"tools": groups, "workdir": str(workdir), "showBrowser": bool(body.get("showBrowser")),
-                     "maxSteps": max_steps}
+    chat_settings = {"server": str(settings.get("server") or "") or None, "tools": groups,
+                     "workdir": str(workdir), "showBrowser": bool(body.get("showBrowser")), "maxSteps": max_steps}
     chat_id = body.get("chatId")
     chat = db.get_chat(chat_id) if chat_id else None
     if chat_id and chat is None:
@@ -254,6 +295,8 @@ def build_app(db: Database | None = None) -> web.Application:
     app[PERMISSIONS] = PermissionBroker()
     app[RUNS] = {}
     app.router.add_get("/api/health", handle_health)
+    app.router.add_get("/api/servers", handle_servers)
+    app.router.add_get("/api/servers/{server_id}/models", handle_models)
     app.router.add_get("/api/tools", handle_tools)
     app.router.add_get("/api/chats", handle_list_chats)
     app.router.add_get("/api/chats/{chat_id}", handle_get_chat)

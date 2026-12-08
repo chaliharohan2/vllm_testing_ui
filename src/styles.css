@@ -135,6 +135,18 @@ p {
   font-weight: 650;
 }
 
+.server-select {
+  height: 36px;
+  max-width: 220px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 13px;
+  font-weight: 650;
+}
+
 .secondary-button:hover:not(:disabled) {
   border-color: #bec9c1;
   background: #f9faf9;

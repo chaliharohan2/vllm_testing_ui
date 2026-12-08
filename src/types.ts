@@ -43,7 +43,14 @@ export interface ChatMessage {
   notice?: string
 }
 
+export interface VllmServer {
+  id: string
+  label: string
+}
+
 export interface GenerationSettings {
+  /** Id of one of the servers listed in VLLM_SERVERS; empty until the list has loaded. */
+  server: string
   apiKey: string
   model: string
   systemPrompt: string
@@ -76,6 +83,7 @@ export interface ChatSummary {
 }
 
 export interface ChatSettings {
+  server?: string | null
   tools?: string[]
   workdir?: string
   showBrowser?: boolean

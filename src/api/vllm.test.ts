@@ -1,38 +1,37 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchModels, headersFor } from './vllm'
-
-describe('headersFor', () => {
-  it('sends the API key as a Bearer token', () => {
-    expect(headersFor('  secret-key  ')).toEqual({
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer secret-key',
-    })
-  })
-
-  it('omits the header when the server runs without a key', () => {
-    expect(headersFor('   ')).toEqual({ 'Content-Type': 'application/json' })
-  })
-})
+import { fetchModels } from './vllm'
 
 describe('fetchModels', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  it('authorizes model discovery with the current API key', async () => {
+  it('asks the agent server for the models of the chosen server', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ data: [{ id: 'model-a' }] }),
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(fetchModels('live-key')).resolves.toEqual(['model-a'])
-    expect(fetchMock).toHaveBeenCalledWith('/v1/models', {
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer live-key',
-      },
+    await expect(fetchModels('  live-key ', 's1')).resolves.toEqual(['model-a'])
+    expect(fetchMock).toHaveBeenCalledWith('/api/servers/s1/models', {
+      headers: { 'X-Api-Key': 'live-key' },
       signal: undefined,
     })
+  })
+
+  it('sends no key header when none was typed and reports the server error', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      statusText: 'Bad Gateway',
+      json: async () => ({ error: 'Could not reach Other (ConnectError).' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchModels('', 's1')).rejects.toThrow(
+      'Could not load models: Could not reach Other (ConnectError).',
+    )
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({})
   })
 })

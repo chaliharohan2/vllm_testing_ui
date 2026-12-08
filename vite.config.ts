@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 
 const AGENT_SERVER_PORT = '8787'
 
@@ -34,35 +34,18 @@ const agentServerPlugin = (): Plugin => ({
   },
 })
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '')
-  const target = env.VLLM_BASE_URL || 'http://localhost:8000'
-
-  return {
-    plugins: [react(), agentServerPlugin()],
-    server: {
-      proxy: {
-        '/v1': {
-          target,
-          changeOrigin: true,
-          configure: (proxy) => {
-            proxy.on('proxyReq', (proxyReq, req) => {
-              const authorization =
-                req.headers.authorization ||
-                (env.VLLM_API_KEY ? `Bearer ${env.VLLM_API_KEY}` : undefined)
-              if (authorization) {
-                proxyReq.setHeader('Authorization', authorization)
-              }
-            })
-          },
-        },
-        '/api': {
-          target: `http://127.0.0.1:${AGENT_SERVER_PORT}`,
-          changeOrigin: true,
-          timeout: 0,
-          proxyTimeout: 0,
-        },
+// The vLLM servers are listed in .env (VLLM_SERVERS) and only the agent server
+// talks to them, so the dev server just forwards /api.
+export default defineConfig({
+  plugins: [react(), agentServerPlugin()],
+  server: {
+    proxy: {
+      '/api': {
+        target: `http://127.0.0.1:${AGENT_SERVER_PORT}`,
+        changeOrigin: true,
+        timeout: 0,
+        proxyTimeout: 0,
       },
     },
-  }
+  },
 })

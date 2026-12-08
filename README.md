@@ -33,10 +33,18 @@ cp .env.example .env
 ```
 
 ```dotenv
-VLLM_BASE_URL=http://localhost:8000
-# Only if the server was started with --api-key:
+# One or more servers, as `label=url` (the label is optional); the first is the default.
+VLLM_SERVERS=Inkling=http://localhost:8000,Other=http://localhost:8001
+# Only if the servers were started with --api-key (the same key is sent to all of them):
 VLLM_API_KEY=...
 ```
+
+`VLLM_SERVERS` can list different ports on one host or different hosts. When it
+is unset, `VLLM_BASE_URL` is used as the only server. With more than one server
+a dropdown appears in the top bar to switch between them; the choice is
+remembered in the browser and saved with each chat. Switching clears the model
+field and loads the new server's models. The browser only ever sends a server
+id, so the agent server can reach nothing that is not listed in `.env`.
 
 The vLLM server needs tool calling enabled, for example
 `--enable-auto-tool-choice --tool-call-parser qwen3_xml --reasoning-parser qwen3`
@@ -53,18 +61,18 @@ Node is older than the test suite needs. On this machine, either export
 `PATH="$PWD/.node/bin:$PATH"` once or prefix the npm commands with that value.
 
 `npm run dev` also starts the agent server (`agent_server/app.py`) on
-`127.0.0.1:8787`. Vite proxies `/api` to it and `/v1` to `VLLM_BASE_URL`, which
-avoids browser CORS configuration during development. Restart the dev server
-after changing `.env`.
+`127.0.0.1:8787`. Vite proxies `/api` to it, and the agent server talks to the
+vLLM servers (including the model list), so no browser CORS configuration is
+needed. Restart the dev server after changing `.env`.
 
 The API key field in the settings panel is optional. When it is filled in, it
-is sent as `Authorization: Bearer <key>`; when it is empty, `VLLM_API_KEY` from
+is sent as `Authorization: Bearer <key>` to the selected server; when it is empty, `VLLM_API_KEY` from
 `.env` is used, and if that is unset too, no `Authorization` header is sent.
 The key typed in the UI is kept in browser memory only.
 
 ## Usage
 
-- Select a model from `/v1/models` or type a model ID; add an API key only if the server requires one.
+- Pick the server in the top bar (when `VLLM_SERVERS` lists several), then select a model from its `/v1/models` or type a model ID; add an API key only if the server requires one.
 - Configure the system prompt and vLLM sampling values in the settings panel.
 - Assistant replies render Markdown, including tables, lists, code blocks with a copy button, and LaTeX (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`).
 - Attach images and PDFs with the paperclip, by pasting, or by dropping them on the composer.

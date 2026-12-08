@@ -1,34 +1,30 @@
 import type { ModelsResponse } from '../types'
 
-export const headersFor = (apiKey: string): HeadersInit => {
-  const token = apiKey.trim()
-
-  return {
-    'Content-Type': 'application/json',
-    // Servers started without `--api-key` reject requests that carry an
-    // Authorization header, so only send one when a key was supplied.
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }
-}
-
 const errorMessage = async (response: Response): Promise<string> => {
   try {
     const body = (await response.json()) as {
-      error?: { message?: string }
+      error?: string | { message?: string }
       message?: string
     }
-    return body.error?.message || body.message || response.statusText
+    const error = typeof body.error === 'string' ? body.error : body.error?.message
+    return error || body.message || response.statusText
   } catch {
     return response.statusText || `HTTP ${response.status}`
   }
 }
 
+/** Lists the models of one configured server through the agent server. */
 export const fetchModels = async (
   apiKey: string,
+  server: string,
   signal?: AbortSignal,
 ): Promise<string[]> => {
-  const response = await fetch('/v1/models', {
-    headers: headersFor(apiKey),
+  const token = apiKey.trim()
+  const response = await fetch(`/api/servers/${encodeURIComponent(server)}/models`, {
+    // Servers started without `--api-key` reject requests that carry an
+    // Authorization header, so the agent server only sends one when a key
+    // was supplied here or in .env.
+    headers: token ? { 'X-Api-Key': token } : {},
     signal,
   })
 

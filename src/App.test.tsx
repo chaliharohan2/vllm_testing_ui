@@ -6,6 +6,7 @@ import {
   fetchArtifact,
   fetchChat,
   fetchChats,
+  fetchServers,
   fetchTools,
   stopChat,
   streamAgentTurn,
@@ -23,6 +24,7 @@ vi.mock('./api/agent', () => ({
   fetchArtifact: vi.fn(),
   fetchChat: vi.fn(),
   fetchChats: vi.fn(),
+  fetchServers: vi.fn(),
   fetchTools: vi.fn(),
   stopChat: vi.fn(),
   streamAgentTurn: vi.fn(),
@@ -63,6 +65,7 @@ describe('App', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.mocked(fetchModels).mockResolvedValue(['model-a'])
+    vi.mocked(fetchServers).mockResolvedValue([{ id: 's0', label: 'Inkling' }])
     vi.mocked(fetchTools).mockResolvedValue({ groups, chromium: false })
     vi.mocked(fetchChats).mockResolvedValue([])
     vi.mocked(stopChat).mockResolvedValue({ ok: true })
@@ -298,6 +301,34 @@ describe('App', () => {
     await send(user, 'More')
     await waitFor(() => expect(mockedStream).toHaveBeenCalled())
     expect(mockedStream.mock.calls[0][0]).toMatchObject({ chatId: 'chat_old', tools: ['files'] })
+  })
+
+  it('switches between servers and uses the models and server that were picked', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchServers).mockResolvedValue([
+      { id: 's0', label: 'Inkling' },
+      { id: 's1', label: 'Other' },
+    ])
+    vi.mocked(fetchModels).mockImplementation(async (_key, server) =>
+      server === 's1' ? ['model-b'] : ['model-a'],
+    )
+    render(<App />)
+    await waitForModel()
+    expect(screen.getByLabelText('Server')).toHaveValue('s0')
+
+    await user.selectOptions(screen.getByLabelText('Server'), 'Other')
+    await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('model-b'))
+    expect(localStorage.getItem('vllm-chat.server')).toBe('s1')
+
+    await send(user, 'Hello other server')
+    await waitFor(() => expect(mockedStream).toHaveBeenCalled())
+    expect(mockedStream.mock.calls[0][0].settings).toMatchObject({ server: 's1', model: 'model-b' })
+  })
+
+  it('offers no server dropdown when only one server is configured', async () => {
+    render(<App />)
+    await waitForModel()
+    expect(screen.queryByLabelText('Server')).not.toBeInTheDocument()
   })
 
   it('refuses the browser tool until Chromium is installed', async () => {

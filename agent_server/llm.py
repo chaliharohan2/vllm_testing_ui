@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
 
 import httpx
 
@@ -16,9 +18,51 @@ from agent_server.toolcall_parse import extract_tool_calls, parse_arguments
 OnDelta = Callable[[str], Awaitable[None]]
 
 
-def vllm_base_url() -> str:
-    base = os.environ.get("VLLM_BASE_URL", "http://localhost:8000").rstrip("/")
+def _v1(url: str) -> str:
+    base = url.strip().rstrip("/")
     return base if base.endswith("/v1") else f"{base}/v1"
+
+
+@dataclass(frozen=True)
+class VllmServer:
+    id: str
+    label: str
+    base_url: str  # always ends in /v1
+
+
+def vllm_servers() -> list[VllmServer]:
+    """The vLLM servers the UI may talk to, from VLLM_SERVERS in .env.
+
+    VLLM_SERVERS is a comma- or newline-separated list of `url` or `label=url` entries. When it is
+    unset, VLLM_BASE_URL (or http://localhost:8000) is the only server. The browser only ever sends
+    a server id, so it cannot point the agent server at an address that is not listed here.
+    """
+    entries = [e.strip() for e in re.split(r"[,\n]", os.environ.get("VLLM_SERVERS", "")) if e.strip()]
+    if not entries:
+        entries = [os.environ.get("VLLM_BASE_URL", "").strip() or "http://localhost:8000"]
+    servers: list[VllmServer] = []
+    for index, entry in enumerate(entries):
+        label, _, url = entry.partition("=")
+        if not url or "://" in label:  # a bare URL; a `=` inside it is part of the URL
+            label, url = "", entry
+        base_url = _v1(url)
+        servers.append(VllmServer(f"s{index}", label.strip() or urlparse(base_url).netloc or base_url, base_url))
+    return servers
+
+
+def vllm_server(server_id: str | None) -> VllmServer:
+    """The server with this id; no id means the first one. Raises KeyError for an unknown id."""
+    servers = vllm_servers()
+    if not server_id:
+        return servers[0]
+    for server in servers:
+        if server.id == server_id:
+            return server
+    raise KeyError(server_id)
+
+
+def vllm_base_url() -> str:
+    return vllm_servers()[0].base_url
 
 
 @dataclass

@@ -7,6 +7,7 @@ import type {
   ChatSummary,
   GenerationSettings,
   ToolGroup,
+  VllmServer,
 } from '../types'
 
 const errorMessage = async (response: Response): Promise<string> => {
@@ -35,6 +36,9 @@ export interface ToolsInfo {
   groups: ToolGroup[]
   chromium: boolean
 }
+
+export const fetchServers = async (signal?: AbortSignal) =>
+  (await getJson<{ servers: VllmServer[] }>('/api/servers', { signal })).servers
 
 export const fetchTools = (signal?: AbortSignal) =>
   getJson<ToolsInfo>('/api/tools', { signal })
