@@ -37,3 +37,6 @@ __pycache__/
 # agent server: chats database and the default working folder
 data/
 workspace/
+# skills (SKILL.md folders) are local; never commit them, wherever SKILLS_DIR points
+skills/
+.vllm_ui/

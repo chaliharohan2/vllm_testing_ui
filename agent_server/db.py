@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     settings TEXT NOT NULL DEFAULT '{}',
+    pinned_skills TEXT NOT NULL DEFAULT '[]',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -76,6 +77,9 @@ class Database:
             self._conn.execute("PRAGMA foreign_keys = ON")
             self._conn.execute("PRAGMA journal_mode = WAL")
             self._conn.executescript(SCHEMA)
+            # chats saved before skills existed have no pinned_skills column
+            if "pinned_skills" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(chats)")}:
+                self._conn.execute("ALTER TABLE chats ADD COLUMN pinned_skills TEXT NOT NULL DEFAULT '[]'")
             # a turn that was running when the server stopped can never finish now
             self._conn.execute("UPDATE messages SET status = 'interrupted' WHERE status = 'running'")
             self._conn.commit()
@@ -100,7 +104,12 @@ class Database:
             return None
         row = dict(rows[0])
         row["settings"] = json.loads(row["settings"])
+        row["pinned_skills"] = json.loads(row["pinned_skills"])
         return row
+
+    def set_pinned_skills(self, chat_id: str, names: list[str]) -> None:
+        """The skills the user and the model have loaded in this chat, in load order."""
+        self._run("UPDATE chats SET pinned_skills = ? WHERE id = ?", (json.dumps(names), chat_id))
 
     def list_chats(self) -> list[dict[str, Any]]:
         rows = self._run("SELECT id, title, created_at, updated_at FROM chats ORDER BY updated_at DESC")

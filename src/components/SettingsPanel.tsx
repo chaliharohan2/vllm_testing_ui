@@ -1,10 +1,11 @@
-import type { GenerationSettings } from '../types'
+import type { GenerationSettings, SkillsInfo } from '../types'
 
 interface SettingsPanelProps {
   settings: GenerationSettings
   models: string[]
   modelStatus: 'idle' | 'loading' | 'error'
   isOpen: boolean
+  skills?: SkillsInfo | null
   disabled: boolean
   onChange: (settings: GenerationSettings) => void
   onRefreshModels: () => void
@@ -21,6 +22,7 @@ export function SettingsPanel({
   models,
   modelStatus,
   isOpen,
+  skills,
   disabled,
   onChange,
   onRefreshModels,
@@ -138,6 +140,30 @@ export function SettingsPanel({
               cannot reach outside it.
             </small>
           </label>
+
+          {skills ? (
+            <div className="skills-list">
+              <span>Skills</span>
+              <small>
+                {skills.exists
+                  ? `${skills.skills.length} loaded from ${skills.dir}`
+                  : `Skills folder not found: ${skills.dir}`}
+              </small>
+              <ul>
+                {skills.skills.map((skill) => (
+                  <li key={skill.name} title={skill.description}>
+                    <strong>{skill.name}</strong> · ~{skill.tokens} tokens · {skill.files}{' '}
+                    file{skill.files === 1 ? '' : 's'}
+                  </li>
+                ))}
+                {skills.skipped.map((item) => (
+                  <li key={item.path} className="is-skipped" title={item.path}>
+                    <strong>Skipped</strong> {item.path}: {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           <label>
             <span>Max tool steps per message</span>

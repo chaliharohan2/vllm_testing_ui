@@ -1477,3 +1477,63 @@ p {
     transition-duration: 0.01ms !important;
   }
 }
+
+.pinned-skills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 2px 8px;
+}
+
+.skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.skill-chip.is-inactive {
+  opacity: 0.55;
+}
+
+.skill-chip button {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  line-height: 1;
+}
+
+.skill-chip button:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.skills-list {
+  display: grid;
+  gap: 4px;
+}
+
+.skills-list > span {
+  font-weight: 700;
+}
+
+.skills-list ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skills-list li.is-skipped {
+  color: #a4372b;
+  overflow-wrap: anywhere;
+}

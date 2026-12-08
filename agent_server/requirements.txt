@@ -7,6 +7,7 @@ python-dotenv>=1.0    # BSD-3      - reads VLLM_BASE_URL / VLLM_API_KEY from .en
 ddgs>=9.0             # MIT        - keyless metasearch (DuckDuckGo, Bing, Brave, ...)
 trafilatura>=2.0      # Apache-2.0 - main-text extraction from web pages
 pypdf>=5              # BSD-3      - text of PDF pages
+pyyaml>=6             # MIT        - SKILL.md frontmatter
 # Browser tool (optional): see scripts/browser_use/requirements.txt
 -r ../scripts/browser_use/requirements.txt
 

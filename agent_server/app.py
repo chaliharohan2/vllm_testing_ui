@@ -27,6 +27,7 @@ load_dotenv(REPO_ROOT / ".env")
 from agent_server.agent import RunEnv, run_turn  # noqa: E402
 from agent_server.db import Database  # noqa: E402
 from agent_server.llm import LLMConfig, vllm_server, vllm_servers  # noqa: E402
+from agent_server.skills import SkillSession, discover_skills  # noqa: E402
 from agent_server.tools import GROUP_IDS, GROUPS, browser  # noqa: E402
 from agent_server.tools.base import PermissionBroker  # noqa: E402
 
@@ -41,6 +42,7 @@ log = logging.getLogger("agent")
 DB = web.AppKey("db", Database)
 PERMISSIONS = web.AppKey("permissions", PermissionBroker)
 RUNS = web.AppKey("runs", dict)
+SKILL_SESSIONS = web.AppKey("skill_sessions", dict)  # chat id -> SkillSession of the running turn
 
 SAMPLING_KEYS = {"temperature": "temperature", "maxTokens": "max_tokens", "topP": "top_p", "topK": "top_k",
                  "minP": "min_p", "repetitionPenalty": "repetition_penalty"}
@@ -152,6 +154,32 @@ async def handle_tools(_request: web.Request) -> web.Response:
     return web.json_response({"groups": [{"id": g.id, "label": g.label, "description": g.description,
                                           "tools": g.tools} for g in GROUPS],
                               "chromium": browser.CHROMIUM_PATH is not None})
+
+
+async def handle_skills(_request: web.Request) -> web.Response:
+    """The skills folder as it is now: what loaded and what was skipped, with the reason."""
+    found = discover_skills()
+    return web.json_response({
+        "dir": str(found.root), "exists": found.exists,
+        "skills": [{"name": s.name, "description": s.description, "tokens": s.tokens, "files": len(s.files)}
+                   for s in found.skills.values()],
+        "skipped": [{"path": k.path, "reason": k.reason} for k in found.skipped]})
+
+
+async def handle_unpin_skill(request: web.Request) -> web.Response:
+    """Takes a skill out of <active_skills>; a running turn sees it from its next model call."""
+    db, chat_id, name = request.app[DB], request.match_info["chat_id"], request.match_info["name"]
+    chat = db.get_chat(chat_id)
+    if chat is None:
+        return web.json_response({"error": "Chat not found."}, status=404)
+    session = request.app[SKILL_SESSIONS].get(chat_id)
+    if session is not None:
+        session.unpin(name)
+        pinned = session.pinned_names()
+    else:
+        pinned = [n for n in chat["pinned_skills"] if n != name]
+        db.set_pinned_skills(chat_id, pinned)
+    return web.json_response({"ok": True, "pinned": pinned})
 
 
 async def handle_list_chats(request: web.Request) -> web.Response:
@@ -274,18 +302,28 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
             client_gone = True
             stop.set()
 
+    # skills are discovered again for every message; pinned names live with the chat
+    skills = None
+    if "skills" in groups:
+        skills = SkillSession(discover_skills(), chat["pinned_skills"],
+                              on_change=lambda names: db.set_pinned_skills(chat_id, names))
+        app[SKILL_SESSIONS][chat_id] = skills
+
     env = RunEnv(db=db, chat_id=chat_id, message_id=assistant_id, workdir=workdir, llm=llm,
                  permissions=app[PERMISSIONS], show_browser=bool(body.get("showBrowser")), stop=stop,
-                 max_steps=max_steps)
+                 max_steps=max_steps, skills=skills)
     try:
         await response.prepare(request)
         await emit({"type": "start", "chat_id": chat_id, "title": chat["title"], "message_id": assistant_id})
+        if skills is not None:
+            await emit({"type": "skills", "pinned": skills.pinned_names(), "dropped": skills.dropped})
         done = await run_turn(env, groups, str(settings.get("systemPrompt") or ""), history,
                               user_llm_message(content, attachments), emit)
         db.update_chat(chat_id)
         await emit(done)
     finally:
         app[RUNS].pop(chat_id, None)
+        app[SKILL_SESSIONS].pop(chat_id, None)
     return response
 
 
@@ -294,14 +332,17 @@ def build_app(db: Database | None = None) -> web.Application:
     app[DB] = db or Database(DB_PATH)
     app[PERMISSIONS] = PermissionBroker()
     app[RUNS] = {}
+    app[SKILL_SESSIONS] = {}
     app.router.add_get("/api/health", handle_health)
     app.router.add_get("/api/servers", handle_servers)
     app.router.add_get("/api/servers/{server_id}/models", handle_models)
     app.router.add_get("/api/tools", handle_tools)
+    app.router.add_get("/api/skills", handle_skills)
     app.router.add_get("/api/chats", handle_list_chats)
     app.router.add_get("/api/chats/{chat_id}", handle_get_chat)
     app.router.add_delete("/api/chats/{chat_id}", handle_delete_chat)
     app.router.add_post("/api/chats/{chat_id}/stop", handle_stop)
+    app.router.add_delete("/api/chats/{chat_id}/skills/{name}", handle_unpin_skill)
     app.router.add_post("/api/chat", handle_chat)
     app.router.add_post("/api/permissions/{request_id}", handle_permission)
     app.router.add_get("/api/artifacts/{artifact_id}", handle_artifact)
@@ -313,6 +354,8 @@ def main() -> None:
     browser.CHROMIUM_PATH = browser.find_chromium()
     print(f"Chromium: {browser.CHROMIUM_PATH or 'not found (run `playwright install chromium`)'}", flush=True)
     print(f"Chats: {DB_PATH}  Working folder: {DEFAULT_WORKDIR}", flush=True)
+    found = discover_skills()
+    print(f"Skills: {found.root}  ({len(found.skills)} loaded, {len(found.skipped)} skipped)", flush=True)
     web.run_app(build_app(), host=HOST, port=PORT, print=lambda message: print(message, flush=True))
 
 

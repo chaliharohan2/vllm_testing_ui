@@ -82,6 +82,21 @@ export interface ChatSummary {
   updated_at: number
 }
 
+export interface SkillInfo {
+  name: string
+  description: string
+  /** Rough size of the instructions, about four characters per token. */
+  tokens: number
+  files: number
+}
+
+export interface SkillsInfo {
+  dir: string
+  exists: boolean
+  skills: SkillInfo[]
+  skipped: { path: string; reason: string }[]
+}
+
 export interface ChatSettings {
   server?: string | null
   tools?: string[]
@@ -137,6 +152,7 @@ export type AgentEvent =
       notice: string
       usage: Record<string, number>
     }
+  | { type: 'skills'; pinned: string[]; dropped?: string[] }
   | { type: 'error'; message: string }
 
 export interface ModelInfo {

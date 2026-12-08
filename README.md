@@ -92,6 +92,7 @@ The key typed in the UI is kept in browser memory only.
 | Browser | Drive Chromium with browser-use |
 | Artifacts | Create, update and read documents, code, HTML, SVG and Mermaid diagrams |
 | Subagents | Hand a task to a subagent; several run in parallel |
+| Skills | Load SKILL.md skills (instructions, scripts, references) from the skills folder; see [Skills](#skills) |
 
 The working folder defaults to `workspace/` and can be changed in Settings. File
 paths cannot leave it; terminal commands start in it but are not sandboxed.
@@ -117,6 +118,55 @@ without it.
 Other settings: `AGENT_DB_PATH`, `AGENT_WORKDIR`, `AGENT_SERVER_PORT`,
 `AGENT_SEARCH_REGION`, and `AGENT_WEB_ALLOW_PRIVATE=1` to let web fetch reach
 private network addresses.
+
+## Skills
+
+A skill is a folder with a `SKILL.md` that tells the model how you want one kind of
+task done, plus optional scripts and reference files. Turn on the **Skills** chip
+above the composer and the model sees a catalog of every skill (name and
+description). When a task matches, it calls `load_skill`; the skill's full
+instructions are then pinned at the end of the system prompt for the rest of the
+chat. Pinned skills show as chips above the composer; **×** unpins one (the
+model may load it again if a later task matches). Pins are saved with the chat.
+
+Skills live in one folder, `~/.vllm_ui/skills` by default, or whatever `SKILLS_DIR`
+in `.env` says. It is read again on every message, so new and edited skills apply
+to the next message. Settings lists the loaded skills and any that were skipped,
+with the reason. Skill folders are not part of this repo (`skills/` is git-ignored).
+
+```
+~/.vllm_ui/skills/
+└── data-analysis/            folder name = skill name
+    ├── SKILL.md              required
+    ├── scripts/              optional: code the model runs (run_bash, Python)
+    ├── references/           optional: docs the model reads only when needed
+    └── assets/               optional: templates it copies, never edits
+```
+
+`SKILL.md` is YAML frontmatter followed by the instructions:
+
+```markdown
+---
+name: data-analysis
+description: Use when the user asks to analyze, chart or summarize data from CSV or Excel files.
+---
+# Data analysis
+
+1. Run `python3 scripts/clean.py <input-file>` first.
+2. For chart rules read `references/charts.md`.
+```
+
+- `name`: lowercase letters, digits and hyphens, at most 64 characters, equal to the folder name.
+- `description`: required. It is all the model sees before loading, so start with "Use when" and
+  use the words people actually type. Multi-line values are fine.
+- The instructions after the frontmatter must not be empty. Other frontmatter keys are ignored.
+- A skill that breaks a rule is skipped and listed in Settings, never half-loaded.
+- Paths in the instructions are relative to the skill's folder; the model turns them into absolute
+  paths. Scripts run through the Terminal tool and files are read with the Files tool (read-only
+  access to the skills folder), so turn those on too. Outputs go to the working folder.
+
+To check what the model got, look at the agent server log: every tool call is logged with its step.
+`scripts/skills_eval.py` runs the behaviour scenarios against a live model.
 
 ## Attachments
 

@@ -14,24 +14,33 @@ MAX_LIST_ENTRIES = 400
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build"}
 
 
-def resolve(ctx: ToolContext, path: str) -> Path:
+def inside(root: Path, target: Path) -> bool:
+    return target == root or root in target.parents
+
+
+def resolve(ctx: ToolContext, path: str, *, readonly: bool = False) -> Path:
+    """A path inside the working folder. Read-only tools may also read the skills folders."""
     if not isinstance(path, str) or not path.strip():
         raise ToolError("path is required")
     root = ctx.workdir.resolve()
     candidate = Path(path.strip()).expanduser()
     target = (candidate if candidate.is_absolute() else root / candidate).resolve()
-    if target != root and root not in target.parents:
-        raise ToolError(f"{path} is outside the working folder {root}. Use a path inside it.")
-    return target
+    if inside(root, target):
+        return target
+    if readonly and any(inside(extra.resolve(), target) for extra in ctx.read_roots):
+        return target
+    raise ToolError(f"{path} is outside the working folder {root}. Use a path inside it.")
 
 
 def show(ctx: ToolContext, path: Path) -> str:
     root = ctx.workdir.resolve()
+    if not inside(root, path):
+        return str(path)  # a skill file: its absolute path is the only useful name
     return "." if path == root else str(path.relative_to(root))
 
 
 async def list_files(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    base = resolve(ctx, args.get("path") or ".")
+    base = resolve(ctx, args.get("path") or ".", readonly=True)
     depth = max(1, min(int(args.get("depth") or 2), 6))
     if not base.exists():
         raise ToolError(f"{args.get('path')} does not exist")
@@ -63,7 +72,7 @@ async def list_files(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 
 
 async def read_file(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    target = resolve(ctx, args.get("path"))
+    target = resolve(ctx, args.get("path"), readonly=True)
     if not target.is_file():
         raise ToolError(f"{args.get('path')} is not a file")
     data = target.read_bytes()
