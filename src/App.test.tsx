@@ -7,9 +7,11 @@ import {
   fetchChat,
   fetchChats,
   fetchServers,
+  fetchSkills,
   fetchTools,
   stopChat,
   streamAgentTurn,
+  unpinSkill,
 } from './api/agent'
 import { fetchModels } from './api/vllm'
 import { attachmentsFromFile } from './lib/attachments'
@@ -25,9 +27,11 @@ vi.mock('./api/agent', () => ({
   fetchChat: vi.fn(),
   fetchChats: vi.fn(),
   fetchServers: vi.fn(),
+  fetchSkills: vi.fn(),
   fetchTools: vi.fn(),
   stopChat: vi.fn(),
   streamAgentTurn: vi.fn(),
+  unpinSkill: vi.fn(),
 }))
 
 vi.mock('./lib/attachments', () => ({
@@ -43,6 +47,7 @@ const groups = [
   { id: 'bash', label: 'Terminal', description: 'Bash', tools: ['run_bash'] },
   { id: 'web_search', label: 'Web search', description: 'Search', tools: ['web_search'] },
   { id: 'artifacts', label: 'Artifacts', description: 'Artifacts', tools: ['create_artifact'] },
+  { id: 'skills', label: 'Skills', description: 'Skills', tools: ['load_skill'] },
 ]
 
 const replyWith =
@@ -68,6 +73,12 @@ describe('App', () => {
     vi.mocked(fetchServers).mockResolvedValue([{ id: 's0', label: 'Inkling' }])
     vi.mocked(fetchTools).mockResolvedValue({ groups, chromium: false })
     vi.mocked(fetchChats).mockResolvedValue([])
+    vi.mocked(fetchSkills).mockResolvedValue({
+      dir: '/skills',
+      exists: true,
+      skills: [{ name: 'data-analysis', description: 'Use when analysing data.', tokens: 120, files: 2 }],
+      skipped: [],
+    })
     vi.mocked(stopChat).mockResolvedValue({ ok: true })
     vi.mocked(answerPermission).mockResolvedValue({ ok: true })
     mockedStream.mockReset()
@@ -343,5 +354,36 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: 'Browser' }))
     expect(screen.getByRole('alert')).toHaveTextContent('playwright install chromium')
     expect(screen.getByRole('button', { name: 'Browser' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('shows skills the model pinned and unpins them from the chip', async () => {
+    const user = userEvent.setup()
+    mockedStream.mockImplementation(
+      replyWith({ type: 'skills', pinned: ['data-analysis'] }, { type: 'text', text: 'Loaded it' }),
+    )
+    vi.mocked(unpinSkill).mockResolvedValue({ ok: true, pinned: [] })
+    render(<App />)
+    await waitForModel()
+
+    await send(user, 'Analyse this CSV')
+    await screen.findByText('Loaded it')
+    const chip = screen.getByTitle(/Use when analysing data\. \(about 120 tokens\)/)
+    expect(chip).toHaveTextContent('data-analysis')
+
+    await user.click(screen.getByRole('button', { name: 'Unpin data-analysis' }))
+    expect(unpinSkill).toHaveBeenCalledWith('chat_1', 'data-analysis')
+    await waitFor(() => expect(screen.queryByLabelText('Pinned skills')).not.toBeInTheDocument())
+  })
+
+  it('tells the user when a pinned skill no longer exists', async () => {
+    const user = userEvent.setup()
+    mockedStream.mockImplementation(
+      replyWith({ type: 'skills', pinned: [], dropped: ['gone'] }, { type: 'text', text: 'ok' }),
+    )
+    render(<App />)
+    await waitForModel()
+
+    await send(user, 'Hi')
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer in the skills folder: gone')
   })
 })

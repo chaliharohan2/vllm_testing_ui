@@ -6,6 +6,7 @@ import type {
   ChatSettings,
   ChatSummary,
   GenerationSettings,
+  SkillsInfo,
   ToolGroup,
   VllmServer,
 } from '../types'
@@ -43,11 +44,20 @@ export const fetchServers = async (signal?: AbortSignal) =>
 export const fetchTools = (signal?: AbortSignal) =>
   getJson<ToolsInfo>('/api/tools', { signal })
 
+export const fetchSkills = (signal?: AbortSignal) =>
+  getJson<SkillsInfo>('/api/skills', { signal })
+
+export const unpinSkill = (chatId: string, name: string) =>
+  getJson<{ ok: boolean; pinned: string[] }>(
+    `/api/chats/${encodeURIComponent(chatId)}/skills/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  )
+
 export const fetchChats = async (signal?: AbortSignal) =>
   (await getJson<{ chats: ChatSummary[] }>('/api/chats', { signal })).chats
 
 export interface LoadedChat {
-  chat: ChatSummary & { settings: ChatSettings }
+  chat: ChatSummary & { settings: ChatSettings; pinned_skills?: string[] }
   messages: ChatMessage[]
   running: boolean
 }

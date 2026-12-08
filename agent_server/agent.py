@@ -21,6 +21,7 @@ from typing import Any
 
 from agent_server.llm import LLMConfig, LLMError, stream_chat
 from agent_server.parts import apply_event, finalize
+from agent_server.skills import SkillSession
 from agent_server.text_filters import PlaceholderFilter, ToolCallTextFilter
 from agent_server.tools import GROUP_IDS, TOOLS, tools_for_groups
 from agent_server.tools.base import Emit, PermissionBroker, ToolContext, ToolError, ToolResult, ToolSpec, \
@@ -31,7 +32,7 @@ log = logging.getLogger("agent")
 MAX_TOOL_RESULT = 30_000
 MAX_TOOL_OUTPUT_SHOWN = 6_000
 SUBAGENT_MAX_STEPS = 25
-SUBAGENT_GROUPS_EXCLUDED = ("subagents", "artifacts")
+SUBAGENT_GROUPS_EXCLUDED = ("subagents", "artifacts", "skills")
 
 STOPPED_TOOL = "Stopped by the user before the tool finished."
 BUDGET_NOTE = "\n\n[No more tool calls are possible in this turn. Answer now with what you have, and say what is missing.]"
@@ -79,6 +80,7 @@ class RunEnv:
     show_browser: bool
     stop: asyncio.Event
     max_steps: int = 30
+    skills: SkillSession | None = None
 
 
 def used_tools(messages: list[dict[str, Any]]) -> set[str]:
@@ -106,6 +108,14 @@ class Agent:
         excluded = SUBAGENT_GROUPS_EXCLUDED if depth else ()
         self.groups = [g for g in GROUP_IDS if g in groups and g not in excluded]
         self.specs: dict[str, ToolSpec] = {spec.name: spec for spec in tools_for_groups(self.groups, depth)}
+        # skills: only the main agent, and only when the user turned them on and a skill exists
+        self.skills = env.skills if depth == 0 and "skills" in self.groups and env.skills is not None \
+            and env.skills.catalog else None
+        if self.skills is not None:
+            self.specs["load_skill"] = self.skills.tool_spec(self.specs["load_skill"])
+        else:
+            self.specs.pop("load_skill", None)
+        self.step = 0
         self._emit = emit
         self.system_prompt = system_prompt
         self.max_steps = max_steps or env.max_steps
@@ -158,6 +168,8 @@ class Agent:
                 sections.append("\n".join(f"- {note}" for note in notes))
         elif self.depth:
             sections.append(SUBAGENT_GUIDE)
+        if self.skills is not None:
+            sections.append(self.skills.guide(set(self.specs)))
         turned_off = sorted(used_tools(messages) - set(self.specs))
         if turned_off:
             sections.append("The user can turn tools on and off during the chat. Turned off now: "
@@ -166,6 +178,8 @@ class Agent:
         if final:
             sections.append("You cannot call any more tools in this turn.")
         sections.append(f"Today is {datetime.now().strftime('%A, %d %B %Y, %H:%M')}.")
+        if self.skills is not None:
+            sections.append(self.skills.active_section())  # last: the only part that changes during a chat
         return {"role": "system", "content": "\n\n".join(sections)}
 
     @staticmethod
@@ -183,6 +197,7 @@ class Agent:
         step, nudged = 0, False
         while True:
             step += 1
+            self.step = step
             if self.env.stop.is_set():
                 return "stopped"
             final = step >= self.max_steps
@@ -277,6 +292,8 @@ class Agent:
                                 summary="unknown tool")
         else:
             result = await self._guarded(spec, call)
+        log.info("chat=%s depth=%d step=%d tool=%s ok=%s %s", self.env.chat_id, self.depth, self.step, call.name,
+                 result.ok, short_args(call.arguments))
         await self.event({"type": "tool_end", "id": call.id, "name": call.name, "ok": result.ok,
                           "summary": result.summary,
                           "output": truncate_middle(result.content, MAX_TOOL_OUTPUT_SHOWN),
@@ -291,7 +308,8 @@ class Agent:
             chat_id=self.env.chat_id, message_id=self.env.message_id, call_id=call.id, workdir=self.env.workdir,
             emit=self.event, stop=self.env.stop, permissions=self.env.permissions, db=self.env.db,
             llm=self.env.llm, show_browser=self.env.show_browser, depth=self.depth, active_tools=list(self.specs),
-            run_subagent=self.run_subagent if self.depth == 0 else None)
+            run_subagent=self.run_subagent if self.depth == 0 else None, skills=self.skills,
+            read_roots=self.skills.read_roots() if self.skills is not None else [])
         task = asyncio.ensure_future(spec.run(ctx, call.arguments))
         stopper = asyncio.ensure_future(self.env.stop.wait())
         done, _ = await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)

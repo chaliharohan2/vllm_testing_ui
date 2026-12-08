@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 if TYPE_CHECKING:
     from agent_server.db import Database
     from agent_server.llm import LLMConfig
+    from agent_server.skills import SkillSession
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -40,6 +41,9 @@ class ToolContext:
     depth: int
     active_tools: list[str]
     run_subagent: Callable[..., Awaitable[str]] | None = None
+    skills: "SkillSession | None" = None
+    # folders outside the working folder that the read-only file tools may read (the skills folders)
+    read_roots: list[Path] = field(default_factory=list)
 
     async def progress(self, message: str) -> None:
         await self.emit({"type": "tool_progress", "id": self.call_id, "message": message})

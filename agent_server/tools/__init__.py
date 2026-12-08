@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agent_server.tools import artifacts, bash, browser, files, subagents, web
+from agent_server.tools import artifacts, bash, browser, files, load_skill, subagents, web
 from agent_server.tools.base import ToolGroup, ToolSpec
 
 GROUPS: list[ToolGroup] = [
@@ -13,11 +13,12 @@ GROUPS: list[ToolGroup] = [
     ToolGroup("browser", "Browser", "Drive a real Chromium with browser-use."),
     ToolGroup("artifacts", "Artifacts", "Documents, code, pages and diagrams in a side panel."),
     ToolGroup("subagents", "Subagents", "Delegate tasks to parallel subagents."),
+    ToolGroup("skills", "Skills", "Let the model load SKILL.md skills from the skills folder."),
 ]
 
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
-    for module in (files, bash, web, browser, artifacts, subagents)
+    for module in (files, bash, web, browser, artifacts, subagents, load_skill)
     for spec in module.TOOLS
 }
 

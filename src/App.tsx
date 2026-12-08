@@ -5,13 +5,16 @@ import {
   fetchChat,
   fetchChats,
   fetchServers,
+  fetchSkills,
   fetchTools,
   stopChat,
   streamAgentTurn,
+  unpinSkill,
 } from './api/agent'
 import { fetchModels } from './api/vllm'
 import { ChatSidebar } from './components/ChatSidebar'
 import { Markdown } from './components/Markdown'
+import { PinnedSkills } from './components/PinnedSkills'
 import { SettingsPanel } from './components/SettingsPanel'
 import { ToolCard } from './components/ToolCard'
 import { ToolPicker } from './components/ToolPicker'
@@ -25,6 +28,7 @@ import type {
   ChatSummary,
   GenerationSettings,
   MessagePart,
+  SkillsInfo,
   ToolGroup,
   VllmServer,
 } from './types'
@@ -127,6 +131,8 @@ function App() {
   const [selectedTools, setSelectedTools] = useState<string[]>(savedTools)
   const [showBrowser, setShowBrowser] = useState(false)
   const [openArtifact, setOpenArtifact] = useState<OpenArtifact | null>(null)
+  const [skillsInfo, setSkillsInfo] = useState<SkillsInfo | null>(null)
+  const [pinnedSkills, setPinnedSkills] = useState<string[]>([])
   const abortRef = useRef<AbortController | null>(null)
   const chatIdRef = useRef<string | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
@@ -208,6 +214,20 @@ function App() {
     return () => controller.abort()
   }, [refreshChats])
 
+  const refreshSkills = useCallback(async () => {
+    try {
+      setSkillsInfo(await fetchSkills())
+    } catch {
+      // The skills list is informational; chatting works without it.
+    }
+  }, [])
+
+  useEffect(() => {
+    // Loading the skills folder is an intentional external-system synchronization.
+    // oxlint-disable-next-line react/set-state-in-effect
+    void refreshSkills()
+  }, [refreshSkills])
+
   useEffect(() => {
     localStorage.setItem(TOOLS_KEY, JSON.stringify(selectedTools))
   }, [selectedTools])
@@ -237,6 +257,7 @@ function App() {
     setAttachments([])
     setChatId(null)
     chatIdRef.current = null
+    setPinnedSkills([])
     setOpenArtifact(null)
   }
 
@@ -254,6 +275,7 @@ function App() {
       setMessages(loaded.messages)
       setChatId(id)
       chatIdRef.current = id
+      setPinnedSkills(loaded.chat.pinned_skills ?? [])
       setOpenArtifact(null)
       setError('')
       if (loaded.chat.settings.tools) setSelectedTools(loaded.chat.settings.tools)
@@ -295,7 +317,17 @@ function App() {
       )
       return
     }
+    if (groupId === 'skills') void refreshSkills()
     setSelectedTools([...selectedTools, groupId])
+  }
+
+  const removeSkill = async (name: string) => {
+    if (!chatId) return
+    try {
+      setPinnedSkills((await unpinSkill(chatId, name)).pinned)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not unpin that skill.')
+    }
   }
 
   const addFiles = async (files: File[]) => {
@@ -387,6 +419,15 @@ function App() {
           }
           if (event.type === 'done') {
             updateAssistant({ status: event.status, notice: event.notice || undefined })
+            return
+          }
+          if (event.type === 'skills') {
+            setPinnedSkills(event.pinned)
+            if (event.dropped?.length) {
+              setError(
+                `Removed pinned skill${event.dropped.length === 1 ? '' : 's'} no longer in the skills folder: ${event.dropped.join(', ')}.`,
+              )
+            }
             return
           }
           if (event.type === 'error') {
@@ -489,6 +530,7 @@ function App() {
                 aria-label="Open settings"
                 onClick={() => {
                   setOpenArtifact(null)
+                  void refreshSkills()
                   setSettingsOpen(true)
                 }}
               >
@@ -606,6 +648,12 @@ function App() {
                   {isAttaching && <li className="attachment-pending">Reading…</li>}
                 </ul>
               )}
+              <PinnedSkills
+                pinned={pinnedSkills}
+                catalog={skillsInfo?.skills ?? []}
+                active={selectedTools.includes('skills')}
+                onUnpin={(name) => void removeSkill(name)}
+              />
               <ToolPicker
                 groups={toolGroups}
                 selected={selectedTools}
@@ -703,6 +751,7 @@ function App() {
           models={models}
           modelStatus={modelStatus}
           isOpen={settingsOpen}
+          skills={skillsInfo}
           disabled={isGenerating}
           onChange={setSettings}
           onRefreshModels={() => void loadModels(settings.apiKey, settings.server)}
